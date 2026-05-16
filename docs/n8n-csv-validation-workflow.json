@@ -1,0 +1,364 @@
+{
+  "name": "Edu-chain CSV Validation Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "validate-csv",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d8bd3e2e-884b-43fb-bf02-4dc279bcd611",
+      "name": "Webhook - Validate CSV",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1040,
+        160
+      ],
+      "webhookId": "edu-chain-validate-csv"
+    },
+    {
+      "parameters": {
+        "jsCode": "const expectedApiKey = 'replace-with-your-N8N_WEBHOOK_SECRET';\nconst headers = $json.headers || {};\nconst body = $json.body || $json;\nconst receivedApiKey = headers['x-api-key'] || headers['X-Api-Key'] || headers['X-API-Key'];\n\nreturn [\n  {\n    json: {\n      authorized: receivedApiKey === expectedApiKey,\n      rows: Array.isArray(body.rows) ? body.rows : [],\n      source: body.source,\n      uploadedBy: body.uploadedBy,\n    },\n  },\n];"
+      },
+      "id": "194647d4-7989-47ff-8b31-d587b909d24a",
+      "name": "Check API Key",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -820,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f85fb6bc-7a0e-4651-8f9b-460a7331707a",
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "af2a740f-f506-4ea6-b342-b4154f1b62b3",
+      "name": "Is Authorized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -600,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ valid: false, issues: [{ type: 'unauthorized', message: 'Invalid n8n webhook API key', severity: 'error' }], summary: { totalRows: 0, errorCount: 1, warningCount: 0 } }) }}",
+        "options": {
+          "responseCode": 403
+        }
+      },
+      "id": "b9ae4cf5-8f05-4422-891b-c4373c671b99",
+      "name": "Respond Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -380,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $json.rows || [];\nconst issues = [];\nconst seenCids = new Set();\nconst requiredFields = ['cid', 'name', 'math', 'english', 'science', 'grade'];\nconst markFields = ['math', 'english', 'science'];\n\nrows.forEach((row, index) => {\n  const rowNumber = index + 1;\n\n  for (const field of requiredFields) {\n    if (row[field] === undefined || row[field] === null || String(row[field]).trim() === '') {\n      issues.push({\n        row: rowNumber,\n        cid: row.cid || '',\n        field,\n        type: 'missing_value',\n        message: `${field} is required`,\n        severity: 'error',\n      });\n    }\n  }\n\n  if (row.cid !== undefined && row.cid !== null && String(row.cid).trim() !== '') {\n    const cid = String(row.cid).trim();\n    if (seenCids.has(cid)) {\n      issues.push({\n        row: rowNumber,\n        cid,\n        field: 'cid',\n        type: 'duplicate_cid',\n        message: 'CID appears more than once in the CSV',\n        severity: 'error',\n      });\n    }\n    seenCids.add(cid);\n  }\n\n  for (const field of markFields) {\n    if (row[field] === undefined || row[field] === null || String(row[field]).trim() === '') {\n      continue;\n    }\n\n    const value = Number(row[field]);\n    if (!Number.isFinite(value) || value < 0 || value > 100) {\n      issues.push({\n        row: rowNumber,\n        cid: row.cid || '',\n        field,\n        type: 'invalid_mark',\n        message: `${field} must be a number between 0 and 100`,\n        severity: 'error',\n      });\n    }\n  }\n});\n\nreturn [\n  {\n    json: {\n      rows,\n      issues,\n      hasHardErrors: issues.some((issue) => issue.severity === 'error'),\n      summary: {\n        totalRows: rows.length,\n        errorCount: issues.filter((issue) => issue.severity === 'error').length,\n        warningCount: issues.filter((issue) => issue.severity === 'warning').length,\n      },\n    },\n  },\n];"
+      },
+      "id": "a2658e30-31df-4ab7-9d22-56ca184f5f4e",
+      "name": "Deterministic CSV Validation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -380,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "211dfded-9e50-4c9d-977c-08d458499594",
+              "leftValue": "={{ $json.hasHardErrors }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0acbd281-7f09-4463-b921-f4e86a3016bd",
+      "name": "Has Hard Validation Errors?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -140,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ valid: false, issues: $json.issues, summary: $json.summary }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "f7a2d527-4368-480a-8d57-89b4ce3686d9",
+      "name": "Respond Invalid CSV",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        100,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Rows to validate:\n{{ JSON.stringify($json.rows) }}\n\nReturn JSON only.",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are validating student academic CSV records before blockchain certificate registration. Detect inconsistent or suspicious records: grade inconsistent with subject marks, placeholder names, malformed CID values, repeated fake-looking values, or records that look incomplete even if fields are technically present. Use this grade rule: A = average mark >= 80, B = average mark >= 70 and < 80, C = average mark >= 60 and < 70, D = average mark >= 50 and < 60, F = average mark < 50. Return only valid JSON matching the structured output schema. Do not use markdown. Do not add extra text."
+        }
+      },
+      "id": "b9382ae9-2957-4755-9fe1-128d881413a4",
+      "name": "AI Agent - Inconsistency Review",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        120,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "5cc87129-6529-40d1-987c-7e6b376c789f",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        40,
+        380
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "replace-after-import",
+          "name": "Replace with your OpenAI credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\"valid\", \"issues\", \"summary\"],\n  \"properties\": {\n    \"valid\": {\n      \"type\": \"boolean\"\n    },\n    \"issues\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"additionalProperties\": false,\n        \"required\": [\"type\", \"message\", \"severity\"],\n        \"properties\": {\n          \"row\": { \"type\": [\"number\", \"null\"] },\n          \"cid\": { \"type\": [\"string\", \"null\"] },\n          \"field\": { \"type\": [\"string\", \"null\"] },\n          \"type\": { \"type\": \"string\" },\n          \"message\": { \"type\": \"string\" },\n          \"severity\": {\n            \"type\": \"string\",\n            \"enum\": [\"error\", \"warning\"]\n          }\n        }\n      }\n    },\n    \"summary\": {\n      \"type\": \"object\",\n      \"additionalProperties\": false,\n      \"required\": [\"totalRows\", \"errorCount\", \"warningCount\"],\n      \"properties\": {\n        \"totalRows\": { \"type\": \"number\" },\n        \"errorCount\": { \"type\": \"number\" },\n        \"warningCount\": { \"type\": \"number\" }\n      }\n    }\n  }\n}"
+      },
+      "id": "f70a755b-3480-44f6-bd0c-e9130055a7c0",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        300,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const output = $json.output && typeof $json.output === 'object' ? $json.output : $json;\nconst validationInput = $items('Deterministic CSV Validation')[0]?.json || {};\nconst rows = validationInput.rows || [];\nconst issues = Array.isArray(output.issues) ? output.issues : [];\nconst errorCount = issues.filter((issue) => issue.severity === 'error').length;\nconst warningCount = issues.filter((issue) => issue.severity === 'warning').length;\n\nreturn [\n  {\n    json: {\n      valid: Boolean(output.valid) && errorCount === 0,\n      issues,\n      summary: {\n        totalRows: output.summary?.totalRows ?? rows.length,\n        errorCount: output.summary?.errorCount ?? errorCount,\n        warningCount: output.summary?.warningCount ?? warningCount,\n      },\n    },\n  },\n];"
+      },
+      "id": "b26038d7-467e-4fc9-a6a8-67c6ba68bfef",
+      "name": "Normalize AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "88d75664-b5df-452a-9608-a2bf6f542860",
+      "name": "Respond Validation Result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        740,
+        140
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Validate CSV": {
+      "main": [
+        [
+          {
+            "node": "Check API Key",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check API Key": {
+      "main": [
+        [
+          {
+            "node": "Is Authorized?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Authorized?": {
+      "main": [
+        [
+          {
+            "node": "Deterministic CSV Validation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Unauthorized",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deterministic CSV Validation": {
+      "main": [
+        [
+          {
+            "node": "Has Hard Validation Errors?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Hard Validation Errors?": {
+      "main": [
+        [
+          {
+            "node": "Respond Invalid CSV",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Agent - Inconsistency Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent - Inconsistency Review": {
+      "main": [
+        [
+          {
+            "node": "Normalize AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent - Inconsistency Review",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Agent - Inconsistency Review",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize AI Response": {
+      "main": [
+        [
+          {
+            "node": "Respond Validation Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "edu-chain-csv-validation-template-v1",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

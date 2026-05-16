@@ -1,63 +1,47 @@
-import dotenv from "dotenv";
-import { v4 as uuidv4 } from "uuid";
-import { ethers } from "ethers";
-import { createHash } from "crypto";
-import { generatePDF } from "../utils/generatePDF.js";
 import { parseCSV } from "../utils/parseCSV.js";
-
 import {
-  BlobServiceClient,
-  StorageSharedKeyCredential,
-  generateBlobSASQueryParameters,
-  BlobSASPermissions,
-} from "@azure/storage-blob";
+  getPdfDownloadByCid,
+  storeStudents,
+  verifyPdfBuffer,
+} from "../utils/storeStudent.js";
+import { validateStudentsWithN8n } from "../utils/validateWithN8n.js";
 
-dotenv.config();
+export async function validateCSV(req, res) {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: "CSV is required" });
+    }
 
-const {
-  RPC_URL,
-  PRIVATE_KEY,
-  CONTRACT_ADDRESS,
-  AZURE_STORAGE_ACCOUNT_NAME,
-  AZURE_STORAGE_ACCOUNT_KEY,
-  AZURE_CONTAINER_NAME,
-} = process.env;
+    const students = parseCSV(req.file.buffer);
+    const validation = await validateStudentsWithN8n({
+      students,
+      uploadedBy: req.user?.email,
+    });
 
-const sharedKeyCredential = new StorageSharedKeyCredential(
-  AZURE_STORAGE_ACCOUNT_NAME,
-  AZURE_STORAGE_ACCOUNT_KEY
-);
+    if (!validation.valid) {
+      return res.status(422).json({
+        success: false,
+        message: "CSV validation failed",
+        issues: validation.issues,
+        summary: validation.summary,
+      });
+    }
 
-const blobServiceClient = new BlobServiceClient(
-  `https://${AZURE_STORAGE_ACCOUNT_NAME}.blob.core.windows.net`,
-  sharedKeyCredential
-);
+    const storeResult = await storeStudents(students);
 
-const containerClient = blobServiceClient.getContainerClient(AZURE_CONTAINER_NAME);
-
-const MAX_SIZE = 50 * 1024 * 1024;
-
-const ABI = [
-  "function storeHash(bytes32 docHash) external",
-  "function verifyHash(bytes32 docHash) view returns (bool, address, uint256)",
-];
-
-function getContract(withSigner = false) {
-  const provider = new ethers.JsonRpcProvider(RPC_URL);
-  if (withSigner) {
-    const signer = new ethers.Wallet(PRIVATE_KEY, provider);
-    return {
-      contract: new ethers.Contract(CONTRACT_ADDRESS, ABI, signer),
-      signer,
-    };
+    return res.status(200).json({
+      success: true,
+      message: "CSV validation passed and documents were stored",
+      validation: {
+        valid: validation.valid,
+        issues: validation.issues,
+        summary: validation.summary,
+      },
+      storeResult,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
   }
-  return {
-    contract: new ethers.Contract(CONTRACT_ADDRESS, ABI, provider),
-  };
-}
-
-function hashBuffer(buffer) {
-  return "0x" + createHash("sha256").update(buffer).digest("hex");
 }
 
 export async function store(req, res) {
@@ -65,54 +49,11 @@ export async function store(req, res) {
     if (!req.file) {
       return res.status(400).json({ error: "CSV is required" });
     }
+
     const students = parseCSV(req.file.buffer);
+    const storeResult = await storeStudents(students);
 
-    const { contract, signer } = getContract(true);
-    let nonce = await signer.getNonce();
-    const results = [];
-
-    for (const student of students) {
-      try {
-        const pdfBuffer = await generatePDF(student);
-
-        const blobName = `${student.cid}-${student.name.replace(/\s+/g, "_")}.pdf`;
-        const blobClient = containerClient.getBlockBlobClient(blobName);
-
-        await blobClient.uploadData(pdfBuffer, {
-          blobHTTPHeaders: { blobContentType: "application/pdf" },
-        });
-
-        const hash = hashBuffer(pdfBuffer);
-
-        const [existsOnChain] = await contract.verifyHash(hash);
-        if (existsOnChain) {
-          results.push({
-            blobName,
-            fileURL: blobClient.url,
-            message: "Already stored on blockchain",
-          });
-          continue; 
-        }
-
-        const tx = await contract.storeHash(hash, { nonce: nonce++ });
-        await tx.wait();
-
-        results.push({
-          student: student.name,
-          blobName,
-          fileURL: blobClient.url,
-          hash,
-          txHash: tx.hash,
-        });
-      } catch (studentError) {
-        results.push({
-          student: student.name,
-          error: studentError.message,
-        });
-      }
-    }
-
-    return res.json({ success: true, total: results.length, results });
+    return res.json(storeResult);
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
@@ -124,25 +65,8 @@ export async function verify(req, res) {
       return res.status(400).json({ error: "PDF file is required" });
     }
 
-    const pdfBuffer = req.file.buffer;
-    const hash = hashBuffer(pdfBuffer);
-
-    const { contract } = getContract(false);
-    const [existsOnChain, submitter, timestamp] = await contract.verifyHash(hash);
-
-    if (!existsOnChain) {
-      return res.json({
-        verified: false,
-        message: "Document not found on blockchain — it may have been tampered with",
-      });
-    }
-
-    return res.json({
-      verified: true,
-      message: "Document is authentic and has not been tampered with",
-      submitter,
-      registeredOn: new Date(Number(timestamp) * 1000).toISOString(),
-    });
+    const verification = await verifyPdfBuffer(req.file.buffer);
+    return res.json(verification);
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
@@ -156,27 +80,16 @@ export async function downloadPDF(req, res) {
       return res.status(400).json({ error: "CID is required" });
     }
 
-    const blobs = containerClient.listBlobsFlat({ prefix: cid });
+    const download = await getPdfDownloadByCid(cid);
 
-    let blobName = null;
-
-    for await (const blob of blobs) {
-      blobName = blob.name;
-      break;
-    }
-
-    if (!blobName) {
+    if (!download) {
       return res.status(404).json({ error: "PDF not found for this CID" });
     }
 
-    const blobClient = containerClient.getBlobClient(blobName);
-    const download = await blobClient.download();
-
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `attachment; filename="${blobName}"`);
+    res.setHeader("Content-Disposition", `attachment; filename="${download.blobName}"`);
 
-    download.readableStreamBody.pipe(res);
-
+    download.stream.pipe(res);
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }

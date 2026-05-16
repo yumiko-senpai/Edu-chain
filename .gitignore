@@ -13,6 +13,9 @@ out/
 
 # Docs
 docs/
+!docs/
+!docs/N8N_CSV_VALIDATION_WORKFLOW.md
+!docs/n8n-csv-validation-workflow.json
 
 # Dotenv file
 .env
