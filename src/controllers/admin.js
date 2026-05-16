@@ -1,6 +1,5 @@
-// controllers/adminController.js
-
 import Admin from "../models/admin.js";
+import jwt from "jsonwebtoken";
 
 export const adminLogin = async (req, res) => {
   try {
@@ -29,11 +28,18 @@ export const adminLogin = async (req, res) => {
       });
     }
 
+    const token = jwt.sign(
+      { sub: admin._id, email: admin.email, isAdmin: true },
+      process.env.JWT_SECRET,
+      { expiresIn: "1d" }
+    );
+
     return res.status(200).json({
       success: true,
       message: "Login successful",
-      admin,
+      token,
     });
+
   } catch (error) {
     return res.status(500).json({
       success: false,
@@ -56,16 +62,14 @@ export const createAdmin = async (req, res) => {
       });
     }
 
-    const admin = await Admin.create({
-      email,
-      password,
-    });
+    const admin = await Admin.create({ email, password });
 
     return res.status(201).json({
       success: true,
       message: "Admin created successfully",
       admin,
     });
+
   } catch (error) {
     return res.status(500).json({
       success: false,
@@ -74,4 +78,3 @@ export const createAdmin = async (req, res) => {
     });
   }
 };
-
